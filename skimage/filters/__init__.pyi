@@ -13,7 +13,9 @@ __all__ = [
     "farid_v",
     "filter_inverse",
     "filter_forward",
+    "focus_stack",
     "frangi",
+    "fuse_images",
     "gabor",
     "gabor_kernel",
     "gaussian",
@@ -21,6 +23,7 @@ __all__ = [
     "laplace",
     "median",
     "meijering",
+    "multifocus_fusion",
     "prewitt",
     "prewitt_h",
     "prewitt_v",
@@ -58,6 +61,7 @@ from ._fft_based import butterworth
 from ._gabor import gabor, gabor_kernel
 from ._gaussian import difference_of_gaussians, gaussian
 from ._median import median
+from ._multifocus import focus_stack, fuse_images, multifocus_fusion
 from ._rank_order import rank_order
 from ._sparse import correlate_sparse
 from ._unsharp_mask import unsharp_mask

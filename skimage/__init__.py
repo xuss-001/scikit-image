@@ -22,6 +22,8 @@ feature
     Feature detection and extraction, e.g., texture analysis, corners, etc.
 filters
     Sharpening, edge finding, rank filters, thresholding, etc.
+fusion
+    Image fusion algorithms, e.g., multi-focus image stacking.
 future
     Functionality with an experimental API.
 graph
@@ -64,6 +66,7 @@ __all__ = [
     "exposure",
     "feature",
     "filters",
+    "fusion",
     "future",
     "graph",
     "io",

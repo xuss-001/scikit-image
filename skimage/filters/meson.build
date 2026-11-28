@@ -20,6 +20,7 @@ python_sources = [
   '_gabor.py',
   '_gaussian.py',
   '_median.py',
+  '_multifocus.py',
   '_rank_order.py',
   '_sparse.py',
   '_unsharp_mask.py',
