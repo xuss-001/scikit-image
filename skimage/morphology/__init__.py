@@ -26,6 +26,7 @@ from .footprints import (
 )
 from ..measure._label import label
 from ._skeletonize import medial_axis, skeletonize, thin
+from ._skeleton_graph import SkeletonGraph, skeleton_graph
 from .convex_hull import convex_hull_image, convex_hull_object
 from .grayreconstruct import reconstruction
 from .misc import remove_small_holes, remove_small_objects, remove_objects_by_distance
@@ -84,6 +85,8 @@ __all__ = [
     'remove_small_holes',
     'remove_small_objects',
     'remove_objects_by_distance',
+    'SkeletonGraph',
+    'skeleton_graph',
     'skeletonize',
     'star',
     'thin',

@@ -10,6 +10,7 @@ python_sources = [
   'test_max_tree.py',
   'test_misc.py',
   'test_reconstruction.py',
+    'test_skeleton_graph.py',
   'test_skeletonize.py',
   'test_util.py'
 ]
