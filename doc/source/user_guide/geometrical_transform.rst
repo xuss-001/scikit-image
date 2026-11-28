@@ -81,6 +81,31 @@ Transformations can be applied to images using :func:`skimage.transform.warp`::
    :align: center
    :width: 80%
 
+Lens distortion
+---------------
+
+Wide-angle lenses can bend straight lines even when the scene is planar and a
+projective transform would otherwise apply. If the camera calibration is
+known, use :class:`skimage.transform.LensDistortionTransform` with the focal
+length, principal point, radial coefficients ``(k1, k2, k3)``, and tangential
+coefficients ``(p1, p2)``::
+
+   lens = ski.transform.LensDistortionTransform(
+      focal_length=(fx, fy),
+      principal_point=(cx, cy),
+      radial_distortion=(k1, k2, k3),
+      tangential_distortion=(p1, p2),
+   )
+   corrected = ski.transform.warp(distorted, lens)
+
+The transform maps ideal coordinates to observed coordinates. Its inverse
+maps observed coordinates back to ideal coordinates by solving the distortion
+model numerically. Points for which the inverse is not reliable, for example
+because they lie outside the invertible range of the lens model, are returned
+as ``NaN``. See
+:ref:`sphx_glr_auto_examples_transform_plot_lens_distortion.py` for a grid
+correction example.
+
 The different transformations in :mod:`skimage.transform` have a ``estimate``
 method in order to estimate the parameters of the transformation from two sets
 of points (the source and the destination), as explained in the

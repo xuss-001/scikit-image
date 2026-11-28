@@ -3,13 +3,20 @@ import textwrap
 
 import numpy as np
 import pytest
-from numpy.testing import assert_almost_equal, assert_array_almost_equal, assert_equal
+from numpy.testing import (
+    assert_allclose,
+    assert_almost_equal,
+    assert_array_almost_equal,
+    assert_array_equal,
+    assert_equal,
+)
 
 from skimage.transform import (
     AffineTransform,
     EssentialMatrixTransform,
     EuclideanTransform,
     FundamentalMatrixTransform,
+    LensDistortionTransform,
     PiecewiseAffineTransform,
     PolynomialTransform,
     ProjectiveTransform,
@@ -60,6 +67,137 @@ def test_estimate_transform():
 def test_matrix_transform():
     tform = AffineTransform(scale=(0.1, 0.5), rotation=2)
     assert_equal(tform(SRC), matrix_transform(SRC, tform.params))
+
+
+def test_lens_distortion_identity():
+    coords = np.array(
+        [[0.0, 0.0], [100.0, 120.0], [320.0, 240.0], [639.0, 479.0]]
+    )
+    original = coords.copy()
+
+    for kwargs in (
+        {},
+        {'focal_length': 500, 'principal_point': (320, 240)},
+        {'focal_length': (500, 520), 'principal_point': (320, 240)},
+    ):
+        tform = LensDistortionTransform(**kwargs)
+        assert_allclose(tform(coords), coords, atol=0)
+        assert_allclose(tform.inverse(coords), coords, atol=0)
+        assert_array_equal(coords, original)
+
+
+def test_lens_distortion_model():
+    tform = LensDistortionTransform(
+        focal_length=(500, 520),
+        principal_point=(320, 240),
+        k1=-0.1,
+        k2=0.01,
+        k3=0.001,
+        p1=0.002,
+        p2=-0.003,
+    )
+    coords = np.array([[100.0, 120.0], [500.0, 300.0]])
+
+    x = (coords[:, 0] - 320.0) / 500.0
+    y = (coords[:, 1] - 240.0) / 520.0
+    r2 = x**2 + y**2
+    radial = 1.0 + tform.k1 * r2 + tform.k2 * r2**2 + tform.k3 * r2**3
+    tangential_x = 2.0 * tform.p1 * x * y + tform.p2 * (r2 + 2.0 * x**2)
+    tangential_y = tform.p1 * (r2 + 2.0 * y**2) + 2.0 * tform.p2 * x * y
+    expected = np.column_stack(
+        [
+            (x * radial + tangential_x) * 500.0 + 320.0,
+            (y * radial + tangential_y) * 520.0 + 240.0,
+        ]
+    )
+
+    assert_allclose(tform(coords), expected)
+    assert_allclose(
+        LensDistortionTransform(
+            focal_length=(500, 520),
+            principal_point=(320, 240),
+            radial_distortion=(-0.1, 0.01, 0.001),
+            tangential_distortion=(0.002, -0.003),
+        )(coords),
+        expected,
+    )
+
+
+def test_lens_distortion_roundtrip():
+    tform = LensDistortionTransform(
+        focal_length=(500, 520),
+        principal_point=(320, 240),
+        k1=-0.1,
+        k2=0.01,
+        k3=0.001,
+        p1=0.002,
+        p2=-0.003,
+    )
+    x, y = np.meshgrid(np.linspace(0.0, 640.0, 33), np.linspace(0.0, 480.0, 25))
+    coords = np.column_stack([x.ravel(), y.ravel()])
+    coords_original = coords.copy()
+
+    distorted = tform(coords)
+    distorted_original = distorted.copy()
+    restored = tform.inverse(distorted)
+
+    assert np.all(np.isfinite(restored))
+    assert_allclose(restored, coords, atol=1e-8)
+    assert_allclose(tform.inverse.inverse(coords), distorted, atol=1e-8)
+    assert_array_equal(coords, coords_original)
+    assert_array_equal(distorted, distorted_original)
+
+
+def test_lens_distortion_restores_lines():
+    tform = LensDistortionTransform(
+        focal_length=500,
+        principal_point=(200, 150),
+        k1=-0.12,
+        k2=0.015,
+        p1=0.001,
+        p2=-0.0015,
+    )
+    t = np.linspace(0.0, 1.0, 80)
+    lines = (
+        np.column_stack([50.0 + 300.0 * t, 40.0 + 40.0 * t]),
+        np.column_stack([60.0 + 20.0 * t, 30.0 + 240.0 * t]),
+        np.column_stack([40.0 + 320.0 * t, 260.0 - 210.0 * t]),
+    )
+
+    for line in lines:
+        restored = tform.inverse(tform(line))
+        assert np.all(np.isfinite(restored))
+        centered = restored - restored.mean(axis=0)
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+        residual = np.abs(centered @ vh[-1])
+        assert residual.max() < 1e-8
+
+
+def test_lens_distortion_invalid_inverse():
+    tform = LensDistortionTransform(
+        focal_length=500, principal_point=(0, 0), k1=-0.2
+    )
+    valid = np.array([[0.0, 0.0]])
+    invalid = np.array([[1e6, 1e6]])
+
+    assert_allclose(tform.inverse(valid), valid, atol=0)
+    assert np.isnan(tform.inverse(invalid)).all()
+    assert np.isnan(tform.inverse(np.array([[np.nan, 0.0]]))).all()
+
+
+def test_lens_distortion_parameter_validation():
+    with pytest.raises(ValueError, match='positive'):
+        LensDistortionTransform(focal_length=0)
+    with pytest.raises(ValueError, match='not both'):
+        LensDistortionTransform(radial_distortion=(-0.1,), k1=-0.2)
+    with pytest.raises(ValueError, match='not both'):
+        LensDistortionTransform(tangential_distortion=(0.1,), p1=0.2)
+    with pytest.raises(ValueError, match='between 1 and 3'):
+        LensDistortionTransform(radial_distortion=(0.1, 0.2, 0.3, 0.4))
+    with pytest.raises(ValueError, match='positive integer'):
+        LensDistortionTransform(max_iter=0)
+    with pytest.raises(ValueError, match='positive finite'):
+        LensDistortionTransform(tolerance=0)
 
 
 def test_euclidean_estimation():

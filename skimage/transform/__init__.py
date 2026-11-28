@@ -6,7 +6,8 @@
   alignment, and geometric correction.
   Examples: :class:`~skimage.transform.AffineTransform`,
   :class:`~skimage.transform.ProjectiveTransform`,
-  :class:`~skimage.transform.EuclideanTransform`.
+  :class:`~skimage.transform.EuclideanTransform`,
+  :class:`~skimage.transform.LensDistortionTransform`.
 
 - Image resizing and rescaling:
   These transforms change the size or resolution of an image.

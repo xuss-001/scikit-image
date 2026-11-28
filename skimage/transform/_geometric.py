@@ -1,3 +1,4 @@
+import copy
 import math
 import textwrap
 from abc import ABC, abstractmethod
@@ -875,6 +876,433 @@ class ProjectiveTransform(_GeometricTransform):
     def dimensionality(self):
         """The dimensionality of the transformation."""
         return self.params.shape[0] - 1
+
+
+def _camera_parameter_pair(value, name):
+    """Return a finite, two-element camera parameter array."""
+    value = np.asarray(value, dtype=float)
+    if value.ndim == 0:
+        value = np.full(2, value, dtype=float)
+    else:
+        value = np.ravel(value)
+    if value.size != 2:
+        raise ValueError(f'{name} must be a scalar or a sequence of length 2.')
+    if not np.all(np.isfinite(value)):
+        raise ValueError(f'{name} must contain only finite values.')
+    return value.copy()
+
+
+def _distortion_coefficients(value, length, name):
+    """Return a fixed-length distortion coefficient array."""
+    if value is None:
+        return None
+    value = np.asarray(value, dtype=float)
+    if value.ndim == 0:
+        value = value.reshape(1)
+    else:
+        value = np.ravel(value)
+    if value.size == 0 or value.size > length:
+        raise ValueError(
+            f'{name} must contain between 1 and {length} coefficients.'
+        )
+    if not np.all(np.isfinite(value)):
+        raise ValueError(f'{name} must contain only finite values.')
+    coefficients = np.zeros(length, dtype=float)
+    coefficients[: value.size] = value
+    return coefficients
+
+
+class LensDistortionTransform(_GeometricTransform):
+    r"""Lens distortion transformation using camera calibration parameters.
+
+    The transform maps ideal (undistorted) image coordinates to observed
+    (distorted) image coordinates. The camera model is
+
+    .. math::
+
+        x_u &= \frac{x - c_x}{f_x}, \quad y_u = \frac{y - c_y}{f_y}, \\
+        r^2 &= x_u^2 + y_u^2, \\
+        x_d &= x_u (1 + k_1 r^2 + k_2 r^4 + k_3 r^6)
+               + 2 p_1 x_u y_u + p_2 (r^2 + 2 x_u^2), \\
+        y_d &= y_u (1 + k_1 r^2 + k_2 r^4 + k_3 r^6)
+               + p_1 (r^2 + 2 y_u^2) + 2 p_2 x_u y_u, \\
+        x_\mathrm{distorted} &= f_x x_d + c_x, \\
+        y_\mathrm{distorted} &= f_y y_d + c_y.
+
+    The inverse transform is computed numerically. Points for which the
+    inverse cannot be determined reliably are returned as ``NaN`` rather than
+    as potentially incorrect coordinates. A point is considered invalid when
+    the solver does not converge, the local distortion Jacobian is not
+    orientation-preserving, or the result is not finite.
+
+    Parameters
+    ----------
+    focal_length : float or (fx, fy), optional
+        Focal length in pixels. A scalar is used for both axes.
+    principal_point : (cx, cy), optional
+        Principal point in pixels. Coordinates follow the scikit-image
+        convention ``(x, y)``, i.e. ``(column, row)``.
+    radial_distortion : sequence, optional
+        Radial distortion coefficients ``(k1, k2, k3)``. Missing trailing
+        coefficients are treated as zero. This cannot be combined with
+        ``k1``, ``k2``, or ``k3``.
+    tangential_distortion : sequence, optional
+        Tangential distortion coefficients ``(p1, p2)``. This cannot be
+        combined with ``p1`` or ``p2``.
+    k1, k2, k3 : float, optional
+        Radial distortion coefficients. Default is zero.
+    p1, p2 : float, optional
+        Tangential distortion coefficients. Default is zero.
+    max_iter : int, optional
+        Maximum number of Newton iterations used by the inverse transform.
+    tolerance : float, optional
+        Maximum accepted inverse residual in pixels.
+
+    Attributes
+    ----------
+    focal_length : (2,) ndarray
+        Focal lengths ``(fx, fy)`` in pixels.
+    principal_point : (2,) ndarray
+        Principal point ``(cx, cy)`` in pixels.
+
+    Notes
+    -----
+    With all distortion coefficients equal to zero, this transform is an
+    identity transform for any focal length and principal point.
+
+    ``warp(image, transform.inverse)`` applies lens distortion to an ideal
+    image. To correct an observed distorted image, use
+    ``warp(image, transform)``, because the transform then maps output
+    (undistorted) coordinates to input (distorted) coordinates.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import skimage as ski
+    >>> tform = ski.transform.LensDistortionTransform(
+    ...     focal_length=(500, 500), principal_point=(320, 240), k1=-0.1
+    ... )
+    >>> src = np.array([[100.0, 120.0], [320.0, 240.0]])
+    >>> dst = tform(src)
+    >>> np.allclose(tform.inverse(dst), src)
+    True
+
+    """
+
+    def __init__(
+        self,
+        focal_length=1.0,
+        principal_point=(0.0, 0.0),
+        radial_distortion=None,
+        tangential_distortion=None,
+        *,
+        k1=None,
+        k2=None,
+        k3=None,
+        p1=None,
+        p2=None,
+        max_iter=50,
+        tolerance=1e-10,
+    ):
+        focal_length = _camera_parameter_pair(focal_length, 'focal_length')
+        if np.any(focal_length <= 0):
+            raise ValueError('focal_length must be positive.')
+
+        if principal_point is None:
+            principal_point = (0.0, 0.0)
+        principal_point = _camera_parameter_pair(
+            principal_point, 'principal_point'
+        )
+
+        if radial_distortion is not None and any(
+            coefficient is not None for coefficient in (k1, k2, k3)
+        ):
+            raise ValueError(
+                'Specify either radial_distortion or k1/k2/k3, not both.'
+            )
+        if radial_distortion is None:
+            radial_distortion = tuple(
+                0.0 if coefficient is None else coefficient
+                for coefficient in (k1, k2, k3)
+            )
+        radial_distortion = _distortion_coefficients(
+            radial_distortion, 3, 'radial_distortion'
+        )
+
+        if tangential_distortion is not None and any(
+            coefficient is not None for coefficient in (p1, p2)
+        ):
+            raise ValueError(
+                'Specify either tangential_distortion or p1/p2, not both.'
+            )
+        if tangential_distortion is None:
+            tangential_distortion = tuple(
+                0.0 if coefficient is None else coefficient
+                for coefficient in (p1, p2)
+            )
+        tangential_distortion = _distortion_coefficients(
+            tangential_distortion, 2, 'tangential_distortion'
+        )
+
+        if not np.isscalar(max_iter) or int(max_iter) != max_iter or max_iter < 1:
+            raise ValueError('max_iter must be a positive integer.')
+        if not np.isscalar(tolerance) or not np.isfinite(tolerance) or tolerance <= 0:
+            raise ValueError('tolerance must be a positive finite number.')
+
+        self.focal_length = focal_length
+        self.principal_point = principal_point
+        self._radial_distortion = radial_distortion
+        self._tangential_distortion = tangential_distortion
+        self.k1, self.k2, self.k3 = radial_distortion
+        self.p1, self.p2 = tangential_distortion
+        self.max_iter = int(max_iter)
+        self.tolerance = float(tolerance)
+        self._inverse = False
+
+    @property
+    def fx(self):
+        """Focal length along the x axis."""
+        return self.focal_length[0]
+
+    @property
+    def fy(self):
+        """Focal length along the y axis."""
+        return self.focal_length[1]
+
+    @property
+    def cx(self):
+        """Principal point x coordinate."""
+        return self.principal_point[0]
+
+    @property
+    def cy(self):
+        """Principal point y coordinate."""
+        return self.principal_point[1]
+
+    @property
+    def radial_distortion(self):
+        """Radial distortion coefficients ``(k1, k2, k3)``."""
+        return self._radial_distortion.copy()
+
+    @property
+    def tangential_distortion(self):
+        """Tangential distortion coefficients ``(p1, p2)``."""
+        return self._tangential_distortion.copy()
+
+    @property
+    def _has_distortion(self):
+        return np.any(self._radial_distortion) or np.any(
+            self._tangential_distortion
+        )
+
+    def _distort_normalized(self, x, y):
+        r2 = x * x + y * y
+        radial = (
+            1.0
+            + self.k1 * r2
+            + self.k2 * r2**2
+            + self.k3 * r2**3
+        )
+        tangential_x = 2.0 * self.p1 * x * y + self.p2 * (r2 + 2.0 * x**2)
+        tangential_y = self.p1 * (r2 + 2.0 * y**2) + 2.0 * self.p2 * x * y
+        return x * radial + tangential_x, y * radial + tangential_y
+
+    def _distort_pixels(self, coords):
+        x = (coords[:, 0] - self.cx) / self.fx
+        y = (coords[:, 1] - self.cy) / self.fy
+        x_distorted, y_distorted = self._distort_normalized(x, y)
+        out = np.empty_like(coords, dtype=np.float64)
+        out[:, 0] = x_distorted * self.fx + self.cx
+        out[:, 1] = y_distorted * self.fy + self.cy
+        return out
+
+    def _undistort_pixels(self, coords):
+        if not self._has_distortion:
+            return coords.copy()
+
+        target_x = (coords[:, 0] - self.cx) / self.fx
+        target_y = (coords[:, 1] - self.cy) / self.fy
+
+        x = target_x.copy()
+        y = target_y.copy()
+        active = np.isfinite(target_x) & np.isfinite(target_y)
+        eps = np.finfo(np.float64).eps
+
+        for _ in range(self.max_iter):
+            r2 = x * x + y * y
+            radial = (
+                1.0
+                + self.k1 * r2
+                + self.k2 * r2**2
+                + self.k3 * r2**3
+            )
+            radial_derivative = (
+                self.k1 + 2.0 * self.k2 * r2 + 3.0 * self.k3 * r2**2
+            )
+
+            residual_x, residual_y = self._distort_normalized(x, y)
+            residual_x -= target_x
+            residual_y -= target_y
+            error = np.maximum(
+                np.abs(residual_x) * self.fx, np.abs(residual_y) * self.fy
+            )
+
+            converged = active & (error <= self.tolerance)
+            active &= ~converged
+            if not np.any(active):
+                break
+
+            jacobian_xx = (
+                radial
+                + 2.0 * x * x * radial_derivative
+                + 2.0 * self.p1 * y
+                + 6.0 * self.p2 * x
+            )
+            jacobian_xy = (
+                2.0 * x * y * radial_derivative
+                + 2.0 * self.p1 * x
+                + 2.0 * self.p2 * y
+            )
+            jacobian_yy = (
+                radial
+                + 2.0 * y * y * radial_derivative
+                + 6.0 * self.p1 * y
+                + 2.0 * self.p2 * x
+            )
+            determinant = jacobian_xx * jacobian_yy - jacobian_xy**2
+
+            singular = active & (
+                ~np.isfinite(determinant) | (np.abs(determinant) <= 8.0 * eps)
+            )
+            active &= ~singular
+            if not np.any(active):
+                break
+
+            step_x = (
+                jacobian_yy * residual_x - jacobian_xy * residual_y
+            ) / determinant
+            step_y = (
+                -jacobian_xy * residual_x + jacobian_xx * residual_y
+            ) / determinant
+
+            alpha = np.ones_like(x)
+            pending = active.copy()
+            for _ in range(16):
+                if not np.any(pending):
+                    break
+
+                trial_x = x - alpha * step_x
+                trial_y = y - alpha * step_y
+                trial_residual_x, trial_residual_y = self._distort_normalized(
+                    trial_x, trial_y
+                )
+                trial_residual_x -= target_x
+                trial_residual_y -= target_y
+                trial_error = np.maximum(
+                    np.abs(trial_residual_x) * self.fx,
+                    np.abs(trial_residual_y) * self.fy,
+                )
+                improved = (
+                    pending & np.isfinite(trial_error) & (trial_error < error)
+                )
+                x[improved] = trial_x[improved]
+                y[improved] = trial_y[improved]
+                residual_x[improved] = trial_residual_x[improved]
+                residual_y[improved] = trial_residual_y[improved]
+                error[improved] = trial_error[improved]
+                pending &= ~improved
+                alpha[pending] *= 0.5
+
+        r2 = x * x + y * y
+        radial = (
+            1.0 + self.k1 * r2 + self.k2 * r2**2 + self.k3 * r2**3
+        )
+        radial_derivative = (
+            self.k1 + 2.0 * self.k2 * r2 + 3.0 * self.k3 * r2**2
+        )
+        residual_x, residual_y = self._distort_normalized(x, y)
+        residual_x -= target_x
+        residual_y -= target_y
+        error = np.maximum(
+            np.abs(residual_x) * self.fx, np.abs(residual_y) * self.fy
+        )
+
+        jacobian_xx = (
+            radial
+            + 2.0 * x * x * radial_derivative
+            + 2.0 * self.p1 * y
+            + 6.0 * self.p2 * x
+        )
+        jacobian_xy = (
+            2.0 * x * y * radial_derivative
+            + 2.0 * self.p1 * x
+            + 2.0 * self.p2 * y
+        )
+        jacobian_yy = (
+            radial
+            + 2.0 * y * y * radial_derivative
+            + 6.0 * self.p1 * y
+            + 2.0 * self.p2 * x
+        )
+        determinant = jacobian_xx * jacobian_yy - jacobian_xy**2
+
+        valid = (
+            np.isfinite(x)
+            & np.isfinite(y)
+            & (error <= self.tolerance)
+            & (radial > 0)
+            & (determinant > 0)
+        )
+        out = np.full_like(coords, np.nan, dtype=np.float64)
+        out[valid, 0] = x[valid] * self.fx + self.cx
+        out[valid, 1] = y[valid] * self.fy + self.cy
+        return out
+
+    def _transform(self, coords, inverse):
+        coords = np.asarray(coords, dtype=np.float64)
+        if coords.ndim == 1:
+            if coords.size != 2:
+                raise ValueError('coords must have shape (N, 2).')
+            coords = coords[np.newaxis, :]
+        elif coords.ndim != 2 or coords.shape[1] != 2:
+            raise ValueError('coords must have shape (N, 2).')
+
+        if coords.shape[0] == 0:
+            return coords.copy()
+        if inverse:
+            return self._undistort_pixels(coords)
+        return self._distort_pixels(coords)
+
+    def __call__(self, coords):
+        """Apply the lens distortion transform.
+
+        Parameters
+        ----------
+        coords : (N, 2) array_like
+            Source coordinates as ``(x, y)`` pairs.
+
+        Returns
+        -------
+        coords : (N, 2) ndarray
+            Destination coordinates. For an inverse transform, coordinates
+            that cannot be inverted reliably are set to ``NaN``.
+        """
+        return self._transform(coords, inverse=self._inverse)
+
+    def distort(self, coords):
+        """Map ideal (undistorted) coordinates to observed coordinates."""
+        return self._transform(coords, inverse=False)
+
+    def undistort(self, coords):
+        """Map observed coordinates to ideal (undistorted) coordinates."""
+        return self._transform(coords, inverse=True)
+
+    @property
+    def inverse(self):
+        """Return a transform object representing the inverse."""
+        tform = copy.deepcopy(self)
+        tform._inverse = not self._inverse
+        return tform
 
 
 class AffineTransform(ProjectiveTransform):

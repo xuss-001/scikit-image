@@ -25,6 +25,7 @@ from skimage.transform._warps import (
 )
 from skimage.transform._geometric import (
     AffineTransform,
+    LensDistortionTransform,
     ProjectiveTransform,
     SimilarityTransform,
 )
@@ -508,6 +509,26 @@ def test_warp_identity():
     assert not np.allclose(rgb_img, warped_rgb_img)
     # assert no cross-talk between bands
     assert np.all(0 == warped_rgb_img[:, :, 1])
+
+
+def test_warp_lens_distortion():
+    image = img_as_float(rgb2gray(astronaut()))
+    identity_tform = LensDistortionTransform(
+        focal_length=500, principal_point=(256, 256)
+    )
+    assert_allclose(warp(image, identity_tform.inverse), image, atol=1e-12)
+
+    tform = LensDistortionTransform(
+        focal_length=500, principal_point=(256, 256), k1=-0.1
+    )
+
+    distorted = warp(image, tform.inverse, order=1)
+    assert not np.allclose(distorted, image)
+
+    corrected = warp(distorted, tform, order=1)
+    assert corrected.shape == image.shape
+    assert np.isfinite(corrected).all()
+    assert np.mean(np.abs(corrected - image)) < 0.1
 
 
 def test_warp_coords_example():
