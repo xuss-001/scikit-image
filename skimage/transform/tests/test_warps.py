@@ -25,6 +25,7 @@ from skimage.transform._warps import (
 )
 from skimage.transform._geometric import (
     AffineTransform,
+    LensDistortionTransform,
     ProjectiveTransform,
     SimilarityTransform,
 )
@@ -67,6 +68,24 @@ def test_warp_callable():
 
     outx = warp(x, shift, order=1)
     assert_array_almost_equal(outx, refx)
+
+
+def test_warp_lens_distortion_transform():
+    image = np.zeros((101, 101), dtype=np.float64)
+    image[50, 50] = 1.0
+    tform = LensDistortionTransform(
+        focal_length=100.0,
+        principal_point=(50.0, 50.0),
+        radial_distortion=(0.05, -0.01),
+        tangential_distortion=(0.001, -0.001),
+    )
+
+    distorted = warp(image, tform.inverse, order=1)
+    corrected = warp(distorted, tform, order=1)
+
+    assert corrected.shape == image.shape
+    assert np.isclose(corrected[50, 50], 1.0, atol=1e-6)
+    assert_array_almost_equal(corrected, image, decimal=1)
 
 
 @run_in_parallel()

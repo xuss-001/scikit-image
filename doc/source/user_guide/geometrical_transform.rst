@@ -148,3 +148,27 @@ The
 :ref:`sphx_glr_auto_examples_registration_plot_register_rotation.py` tutorial
 explains a variant of this full-field method for estimating a rotation, by
 using first a log-polar transformation.
+
+Lens distortion
+---------------
+
+Wide-angle lenses can bend straight lines even when the camera pose is
+projective. If the lens calibration is known,
+:class:`skimage.transform.LensDistortionTransform` models radial and
+tangential distortion using the focal length, principal point, and
+Brown-Conrady coefficients. It can transform point coordinates directly and
+can be passed to :func:`skimage.transform.warp`::
+
+   lens = ski.transform.LensDistortionTransform(
+       focal_length=(510, 510),
+       principal_point=(319.5, 239.5),
+       radial_distortion=(0.08, -0.015, 0.001),
+       tangential_distortion=(0.0007, -0.0004),
+   )
+   corrected = ski.transform.warp(distorted_image, lens)
+
+The inverse transformation is iterative. Use
+``lens.undistort(coords, return_valid=True)`` when the validity of the inverse
+must be checked explicitly; unreliable coordinates are returned as ``NaN``.
+See :ref:`sphx_glr_auto_examples_transform_plot_lens_distortion.py` for a grid
+correction example.

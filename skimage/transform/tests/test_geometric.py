@@ -3,13 +3,20 @@ import textwrap
 
 import numpy as np
 import pytest
-from numpy.testing import assert_almost_equal, assert_array_almost_equal, assert_equal
+from numpy.testing import (
+    assert_allclose,
+    assert_almost_equal,
+    assert_array_almost_equal,
+    assert_array_equal,
+    assert_equal,
+)
 
 from skimage.transform import (
     AffineTransform,
     EssentialMatrixTransform,
     EuclideanTransform,
     FundamentalMatrixTransform,
+    LensDistortionTransform,
     PiecewiseAffineTransform,
     PolynomialTransform,
     ProjectiveTransform,
@@ -687,6 +694,96 @@ def test_polynomial_default_order():
 def test_polynomial_inverse():
     with pytest.raises(NotImplementedError):
         PolynomialTransform().inverse(0)
+
+
+def test_lens_distortion_zero_distortion_is_identity():
+    tform = LensDistortionTransform(
+        focal_length=(700.0, 650.0),
+        principal_point=(320.0, 240.0),
+    )
+    coords = np.array(
+        [[0.0, 0.0], [100.0, 50.0], [320.0, 240.0], [639.0, 479.0]]
+    )
+    coords_before = coords.copy()
+
+    assert_array_equal(tform(coords), coords)
+    assert_array_equal(tform.undistort(coords), coords)
+    assert_array_equal(tform.inverse(coords), coords)
+    assert_array_equal(coords, coords_before)
+
+
+def test_lens_distortion_roundtrip_and_input_immutability():
+    tform = LensDistortionTransform(
+        focal_length=(500.0, 510.0),
+        principal_point=(320.0, 240.0),
+        radial_distortion=(0.1, -0.02, 0.001),
+        tangential_distortion=(0.001, -0.0005),
+    )
+    ideal = np.array(
+        [
+            [50.0, 40.0],
+            [120.0, 300.0],
+            [320.0, 240.0],
+            [480.0, 100.0],
+            [600.0, 430.0],
+        ]
+    )
+    ideal_before = ideal.copy()
+
+    distorted = tform(ideal)
+    distorted_before = distorted.copy()
+    restored, valid = tform.undistort(distorted, return_valid=True)
+
+    assert np.all(valid)
+    assert_allclose(restored, ideal, atol=1e-8, rtol=0)
+    assert_array_equal(ideal, ideal_before)
+    assert_array_equal(distorted, distorted_before)
+
+    restored_by_inverse, valid = tform.inverse(distorted, return_valid=True)
+    assert np.all(valid)
+    assert_allclose(restored_by_inverse, ideal, atol=1e-8, rtol=0)
+    assert_allclose(tform.inverse.inverse(ideal), distorted, atol=1e-12)
+
+
+def test_lens_distortion_inverse_marks_unreliable_points():
+    tform = LensDistortionTransform(
+        focal_length=1.0,
+        principal_point=(0.0, 0.0),
+        radial_distortion=(-0.3,),
+    )
+    coords = np.array([[0.5, 0.0], [2.0, 0.0], [0.0, 0.0]])
+
+    undistorted, valid = tform.undistort(coords, return_valid=True)
+
+    assert_equal(valid, [True, False, True])
+    assert np.all(np.isfinite(undistorted[valid]))
+    assert np.all(np.isnan(undistorted[~valid]))
+
+
+def test_lens_distortion_restores_straight_lines():
+    tform = LensDistortionTransform(
+        focal_length=(500.0, 500.0),
+        principal_point=(320.0, 240.0),
+        radial_distortion=(0.1, -0.02, 0.001),
+        tangential_distortion=(0.001, -0.0005),
+    )
+    line = np.column_stack(
+        (np.linspace(50.0, 590.0, 200), np.full(200, 120.0))
+    )
+
+    def maximum_bow(coords):
+        direction = coords[-1] - coords[0]
+        relative = coords - coords[0]
+        cross = direction[0] * relative[:, 1] - direction[1] * relative[:, 0]
+        return np.max(np.abs(cross) / np.linalg.norm(direction))
+
+    distorted_line = tform(line)
+    restored_line, valid = tform.undistort(distorted_line, return_valid=True)
+
+    assert np.all(valid)
+    assert maximum_bow(distorted_line) > 1.0
+    assert maximum_bow(restored_line) < 1e-6
+    assert_allclose(restored_line, line, atol=1e-8, rtol=0)
 
 
 def test_union():
