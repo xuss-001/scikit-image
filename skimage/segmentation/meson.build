@@ -24,6 +24,7 @@ python_sources = [
   '_felzenszwalb.py',
   '_join.py',
   '_quickshift.py',
+  '_smooth_boundaries.py',
   '_watershed.py',
   'active_contour_model.py',
   'boundaries.py',

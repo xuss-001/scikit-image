@@ -9,6 +9,7 @@ from ._quickshift import quickshift
 from .boundaries import find_boundaries, mark_boundaries
 from ._clear_border import clear_border
 from ._join import join_segmentations, relabel_sequential
+from ._smooth_boundaries import smooth_boundaries
 from ._watershed import watershed
 from ._chan_vese import chan_vese
 from .morphsnakes import (
@@ -33,6 +34,7 @@ __all__ = [
     'clear_border',
     'join_segmentations',
     'relabel_sequential',
+    'smooth_boundaries',
     'watershed',
     'chan_vese',
     'morphological_geodesic_active_contour',
