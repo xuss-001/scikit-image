@@ -8,6 +8,7 @@ python_sources = [
   'test_find_contours.py',
   'test_fit.py',
   'test_label.py',
+  'test_label_contours.py',
   'test_marching_cubes.py',
   'test_moments.py',
   'test_pnpoly.py',

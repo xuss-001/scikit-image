@@ -4,6 +4,27 @@
 
 __all__ = [
     'find_contours',
+    'find_label_contours',
+    'label_contours',
+    'find_region_contours',
+    'find_contours_from_labels',
+    'contours_from_labels',
+    'find_contours_labels',
+    'find_contours_by_label',
+    'find_contours_label',
+    'find_label_contour',
+    'label_image_to_contours',
+    'labels_to_contours',
+    'label_to_contours',
+    'region_contours',
+    'find_closed_contours',
+    'contours_to_labels',
+    'fill_contours',
+    'contours_to_label_image',
+    'label_image_from_contours',
+    'rasterize_contours',
+    'Contour',
+    'LabelContours',
     'regionprops',
     'regionprops_table',
     'perimeter',
@@ -40,6 +61,29 @@ __all__ = [
 ]
 
 from ._find_contours import find_contours
+from ._label_contours import (
+    Contour,
+    LabelContours,
+    find_label_contours,
+    label_contours,
+    find_region_contours,
+    find_contours_from_labels,
+    contours_from_labels,
+    find_contours_labels,
+    find_contours_by_label,
+    find_contours_label,
+    find_label_contour,
+    label_image_to_contours,
+    labels_to_contours,
+    label_to_contours,
+    region_contours,
+    find_closed_contours,
+    contours_to_labels,
+    fill_contours,
+    contours_to_label_image,
+    label_image_from_contours,
+    rasterize_contours,
+)
 from ._marching_cubes_lewiner import marching_cubes, mesh_surface_area
 from ._regionprops import (
     regionprops,

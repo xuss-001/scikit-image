@@ -8,7 +8,22 @@ _param_options = ('high', 'low')
 
 
 def find_contours(
-    image, level=None, fully_connected='low', positive_orientation='low', *, mask=None
+    image=None,
+    level=None,
+    fully_connected='low',
+    positive_orientation='low',
+    *,
+    mask=None,
+    labels=None,
+    label=None,
+    label_image=None,
+    connectivity=1,
+    background=0,
+    per_label=False,
+    label_mode=False,
+    by_label=False,
+    mode=None,
+    method=None,
 ):
     """Find iso-valued contours in a 2D array for a given level value.
 
@@ -40,6 +55,30 @@ def find_contours(
         A boolean mask, True where we want to draw contours.
         Note that NaN values are always excluded from the considered region
         (``mask`` is set to ``False`` wherever ``array`` is ``NaN``).
+    labels : bool, int, iterable of int, or None, optional
+        If provided (and not ``False``), interpret ``image`` as a 2D label
+        image and return one closed contour per connected region, with each
+        region's label and holes preserved.  ``True`` selects every
+        non-background label; a scalar or iterable selects specific labels.
+    label_image : (M, N) ndarray or bool, optional
+        Label image to trace.  This is an alternative to passing the label
+        image as ``image`` together with ``labels``.  If an array is given,
+        it is used as the input image and label mode is enabled.
+    label : int, optional
+        In label mode, select a single label value to trace.
+    connectivity : {1, 2}, optional
+        Connectivity used in label mode.  The default of 1 keeps regions
+        that touch only at a corner separate.
+    background : int or None, optional
+        Background label excluded in label mode.  The default is 0.
+    per_label : bool, optional
+        Explicitly enable label mode for the input ``image``.
+    label_mode, by_label : bool, optional
+        Aliases for ``per_label``.
+    mode : {'label', 'labels'} or None, optional
+        Explicit label-mode switch, provided for convenience.
+    method : {'label', 'labels'} or None, optional
+        Alias for ``mode``.
 
     Returns
     -------
@@ -49,6 +88,7 @@ def find_contours(
     See Also
     --------
     skimage.measure.marching_cubes
+    skimage.measure.find_label_contours
 
     Notes
     -----
@@ -122,6 +162,63 @@ def find_contours(
     [array([[0. , 0.5],
            [0.5, 0. ]])]
     """
+    is_label_mode = (
+        bool(per_label)
+        or bool(label_mode)
+        or bool(by_label)
+        or mode in ('label', 'labels')
+        or method in ('label', 'labels')
+    )
+    if label_image is not None:
+        if label_image is True:
+            is_label_mode = True
+        elif label_image is not False:
+            if image is not None:
+                raise ValueError(
+                    'Pass the label image either as "image" or as '
+                    '"label_image", not both.'
+                )
+            image = label_image
+            is_label_mode = True
+    if labels is not None and labels is not False:
+        is_label_mode = True
+    if label is not None:
+        is_label_mode = True
+
+    if is_label_mode:
+        if image is None:
+            raise TypeError(
+                'find_contours() missing required argument: '
+                '"image" (or "label_image")'
+            )
+        if label is not None:
+            selected_labels = label
+        elif labels is True or labels is None:
+            selected_labels = None
+        elif labels is False:
+            selected_labels = None
+        else:
+            selected_labels = labels
+        if fully_connected not in _param_options:
+            raise ValueError(
+                'Parameters "fully_connected" must be either '
+                '"high" or "low".'
+            )
+        label_connectivity = 2 if fully_connected == 'high' else connectivity
+        from ._label_contours import find_label_contours
+
+        return find_label_contours(
+            image,
+            labels=selected_labels,
+            connectivity=label_connectivity,
+            background=background,
+            positive_orientation=positive_orientation,
+        )
+
+    if image is None:
+        raise TypeError(
+            'find_contours() missing required argument: "image"'
+        )
     if fully_connected not in _param_options:
         raise ValueError(
             'Parameters "fully_connected" must be either ' '"high" or "low".'
@@ -216,3 +313,17 @@ def _assemble_contours(segments):
             ends[to_point] = (head, head_num)
 
     return [np.array(contour) for _, contour in sorted(contours.items())]
+
+
+def find_label_contours(*args, **kwargs):
+    """See :func:`skimage.measure.find_label_contours`."""
+    from ._label_contours import find_label_contours as _find_label_contours
+
+    return _find_label_contours(*args, **kwargs)
+
+
+def contours_to_labels(*args, **kwargs):
+    """See :func:`skimage.measure.contours_to_labels`."""
+    from ._label_contours import contours_to_labels as _contours_to_labels
+
+    return _contours_to_labels(*args, **kwargs)
