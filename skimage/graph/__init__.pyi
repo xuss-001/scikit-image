@@ -5,6 +5,10 @@
 __all__ = [
     'pixel_graph',
     'central_pixel',
+    'Path',
+    'PathGraph',
+    'skeleton_to_path_graph',
+    'skeleton_to_graph',
     'shortest_path',
     'MCP',
     'MCP_Geometric',
@@ -20,6 +24,7 @@ __all__ = [
 ]
 
 from ._graph import pixel_graph, central_pixel
+from ._path_graph import Path, PathGraph, skeleton_to_path_graph, skeleton_to_graph
 from ._graph_cut import cut_threshold, cut_normalized
 from ._graph_merge import merge_hierarchical
 from ._rag import rag_mean_color, RAG, show_rag, rag_boundary

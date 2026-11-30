@@ -5,6 +5,7 @@ python_sources = [
   'test_flexible.py',
   'test_heap.py',
   'test_mcp.py',
+  'test_path_graph.py',
   'test_pixel_graph.py',
   'test_rag.py',
   'test_spath.py'

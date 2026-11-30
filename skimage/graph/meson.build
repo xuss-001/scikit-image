@@ -23,6 +23,7 @@ python_sources = [
   '_graph_cut.py',
   '_graph_merge.py',
   '_ncut.py',
+  '_path_graph.py',
   '_rag.py',
   'mcp.py',
   'spath.py'
