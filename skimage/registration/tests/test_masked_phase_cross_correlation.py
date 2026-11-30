@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 from numpy.testing import (
+    assert_allclose,
     assert_almost_equal,
     assert_array_almost_equal,
     assert_array_equal,
@@ -12,7 +13,7 @@ import scipy.fft as fft
 
 from skimage._shared.testing import fetch
 from skimage._shared.utils import _supported_float_type
-from skimage.data import camera, brain
+from skimage.data import brain, binary_blobs, camera
 
 
 from skimage.io import imread
@@ -276,3 +277,139 @@ def test_cross_correlate_masked_autocorrelation_trivial_masks():
     # uint8 inputs will be processed in float32, so reduce decimal to 5
     assert_almost_equal(xcorr.max(), 1, decimal=5)
     assert_array_equal(max_index, np.array(arr1.shape) / 2)
+
+
+def _fourier_shift(image, shift):
+    """Apply a (possibly fractional) shift with periodic boundaries."""
+    return np.real(fft.ifftn(fourier_shift(fft.fftn(image), shift)))
+
+
+@pytest.mark.parametrize('fill_value', [0.0, 1e9, np.nan])
+def test_masked_registration_subpixel_fractional_shift(fill_value):
+    """Masked registration should recover fractional shifts and ignore fill."""
+    reference_image = camera().astype(float)
+    shift = (-2.4, 1.32)
+    moving_image = _fourier_shift(reference_image, shift)
+
+    reference_mask = np.ones_like(reference_image, dtype=bool)
+    reference_mask[:32] = False
+    moving_mask = np.random.default_rng(0).random(reference_image.shape) > 0.2
+    moving_mask[:32] = False
+
+    # Invalid regions are filled with deliberately arbitrary values.
+    moving_image[~moving_mask] = fill_value
+
+    measured_shift, error, phasediff = phase_cross_correlation(
+        reference_image,
+        moving_image,
+        reference_mask=reference_mask,
+        moving_mask=moving_mask,
+        upsample_factor=100,
+    )
+
+    assert_allclose(measured_shift, -np.array(shift), atol=0.05)
+    assert np.isnan(error)
+    assert np.isnan(phasediff)
+
+
+def test_masked_registration_subpixel_different_sizes():
+    """Subpixel masked registration should work with different image sizes."""
+    reference_image = camera().astype(float)
+    shift = (-2.4, 1.32)
+    moving_image = _fourier_shift(reference_image, shift)[64:-64, 64:-64]
+
+    measured_shift, _, _ = phase_cross_correlation(
+        reference_image,
+        moving_image,
+        reference_mask=np.ones_like(reference_image, dtype=bool),
+        moving_mask=np.ones_like(moving_image, dtype=bool),
+        upsample_factor=100,
+    )
+
+    assert_allclose(measured_shift, -np.array(shift), atol=0.05)
+
+
+def test_masked_registration_subpixel_does_not_modify_inputs():
+    """Subpixel masked registration should leave images and masks untouched."""
+    reference_image = camera().astype(float)
+    move = (-2.4, 1.32)
+    moving_image = _fourier_shift(reference_image, move)
+    moving_image[::3] = np.nan
+    reference_image[:10] = np.nan
+
+    reference_mask = ~np.isnan(reference_image)
+    moving_mask = ~np.isnan(moving_image)
+
+    reference_copy = reference_image.copy()
+    moving_copy = moving_image.copy()
+    reference_mask_copy = reference_mask.copy()
+    moving_mask_copy = moving_mask.copy()
+
+    for array in (
+        reference_image,
+        moving_image,
+        reference_mask,
+        moving_mask,
+    ):
+        array.setflags(write=False)
+
+    measured_shift, _, _ = phase_cross_correlation(
+        reference_image,
+        moving_image,
+        reference_mask=reference_mask,
+        moving_mask=moving_mask,
+        upsample_factor=50,
+    )
+
+    assert_allclose(measured_shift, -np.array(move), atol=0.05)
+    assert_array_equal(reference_image, reference_copy)
+    assert_array_equal(moving_image, moving_copy)
+    assert_array_equal(reference_mask, reference_mask_copy)
+    assert_array_equal(moving_mask, moving_mask_copy)
+
+
+def test_masked_registration_subpixel_3d():
+    """Subpixel masked registration should also work in 3-D."""
+    reference_image = binary_blobs(length=32, n_dim=3).astype(float)
+    shift = (-1.2, 0.7, 1.6)
+    moving_image = _fourier_shift(reference_image, shift)
+
+    reference_mask = np.zeros_like(reference_image, dtype=bool)
+    reference_mask[:, 4:28, 4:28] = True
+    moving_mask = reference_mask & (
+        np.random.default_rng(42).random(reference_image.shape) > 0.1
+    )
+
+    measured_shift, _, _ = phase_cross_correlation(
+        reference_image,
+        moving_image,
+        reference_mask=reference_mask,
+        moving_mask=moving_mask,
+        upsample_factor=20,
+    )
+
+    assert_allclose(measured_shift, -np.array(shift), atol=0.1)
+
+
+def test_masked_registration_insufficient_overlap_raises():
+    """Registration should fail clearly without enough common valid content."""
+    reference_image = camera().astype(float)
+    moving_image = _fourier_shift(reference_image, (-2.4, 1.32))
+
+    with pytest.raises(ValueError, match="reliably estimate"):
+        phase_cross_correlation(
+            reference_image,
+            moving_image,
+            reference_mask=np.ones(reference_image.shape, dtype=bool),
+            moving_mask=np.zeros(reference_image.shape, dtype=bool),
+            upsample_factor=10,
+        )
+
+    with pytest.raises(ValueError, match="non-constant"):
+        phase_cross_correlation(
+            np.ones_like(reference_image),
+            np.ones_like(moving_image),
+            reference_mask=np.ones(reference_image.shape, dtype=bool),
+            moving_mask=np.ones(moving_image.shape, dtype=bool),
+            upsample_factor=10,
+        )

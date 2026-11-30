@@ -231,7 +231,8 @@ def phase_cross_correlation(
         ``1 / upsample_factor`` of a pixel. For example
         ``upsample_factor == 20`` means the images will be registered
         within 1/20th of a pixel. Default is 1 (no upsampling).
-        Not used if any of ``reference_mask`` or ``moving_mask`` is not None.
+        When masks are used, the mask-aware integer registration is refined
+        with this upsampling factor so that subpixel shifts remain available.
     space : string, one of "real" or "fourier", optional
         Defines how the algorithm interprets input data. "real" means
         data will be FFT'd to compute the correlation, while "fourier"
@@ -247,7 +248,9 @@ def phase_cross_correlation(
     reference_mask : ndarray
         Boolean mask for ``reference_image``. The mask should evaluate
         to ``True`` (or 1) on valid pixels. ``reference_mask`` should
-        have the same shape as ``reference_image``.
+        have the same shape as ``reference_image``. Values in the masked-out
+        region are ignored and may contain arbitrary fill values, including
+        NaN or infinity.
     moving_mask : ndarray or None, optional
         Boolean mask for ``moving_image``. The mask should evaluate to ``True``
         (or 1) on valid pixels. ``moving_mask`` should have the same shape
@@ -269,8 +272,10 @@ def phase_cross_correlation(
     -------
     shift : ndarray
         Shift vector (in pixels) required to register ``moving_image``
-        with ``reference_image``. Axis ordering is consistent with
-        the axis order of the input array.
+        with ``reference_image``. Applying this vector to the moving image
+        moves it towards the reference image; its sign gives the direction
+        along each axis and ``np.linalg.norm(shift)`` gives the distance.
+        Axis ordering is consistent with the axis order of the input array.
     error : float
         Translation invariant normalized RMS error between
         ``reference_image`` and ``moving_image``. For masked cross-correlation
@@ -279,6 +284,12 @@ def phase_cross_correlation(
         Global phase difference between the two images (should be
         zero if images are non-negative). For masked cross-correlation
         this phase difference is not available and NaN is returned.
+
+    Raises
+    ------
+    ValueError
+        If masks are supplied and the images do not share enough valid,
+        non-constant content to estimate the translation reliably.
 
     Notes
     -----
@@ -293,7 +304,8 @@ def phase_cross_correlation(
     preferable.
 
     When masks are provided, a masked normalized cross-correlation algorithm is
-    used [5]_, [6]_.
+    used [5]_, [6]_. The masked integer estimate is refined to subpixel
+    precision when ``upsample_factor`` is greater than 1.
 
     References
     ----------
@@ -318,7 +330,12 @@ def phase_cross_correlation(
     """
     if (reference_mask is not None) or (moving_mask is not None):
         shift = _masked_phase_cross_correlation(
-            reference_image, moving_image, reference_mask, moving_mask, overlap_ratio
+            reference_image,
+            moving_image,
+            reference_mask,
+            moving_mask,
+            overlap_ratio,
+            upsample_factor=upsample_factor,
         )
         return shift, np.nan, np.nan
 

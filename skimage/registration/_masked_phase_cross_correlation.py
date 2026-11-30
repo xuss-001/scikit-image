@@ -14,12 +14,120 @@ from functools import partial
 import numpy as np
 import scipy.fft as fftmodule
 from scipy.fft import next_fast_len
+from scipy import ndimage as ndi
 
 from .._shared.utils import _supported_float_type
 
 
+def _center_fit(array, shape):
+    """Center-crop or zero-pad ``array`` so that it has ``shape``.
+
+    This mirrors the centering convention used by the masked
+    cross-correlation, where the origins of two images of different sizes are
+    aligned at their centers.
+    """
+    array = np.asarray(array)
+    shape = tuple(shape)
+    if array.shape == shape:
+        return array.copy()
+
+    slices = []
+    padding = []
+    for current, target in zip(array.shape, shape):
+        if current < target:
+            extra = target - current
+            padding.append((extra // 2, extra - extra // 2))
+            slices.append(slice(None))
+        else:
+            start = (current - target) // 2
+            slices.append(slice(start, start + target))
+            padding.append((0, 0))
+
+    cropped = array[tuple(slices)]
+    return np.pad(cropped, padding, mode='constant')
+
+
+def _shifted_overlap(reference_mask, moving_mask, shift, target_shape):
+    """Number of valid pixels that overlap after applying ``shift``."""
+    moving_mask = _center_fit(np.asarray(moving_mask, dtype=bool), target_shape)
+    shifted_mask = ndi.shift(
+        moving_mask.astype(float),
+        shift,
+        order=0,
+        mode='constant',
+        cval=0,
+    ) > 0.5
+    return np.count_nonzero(shifted_mask & reference_mask)
+
+
+def _has_valid_signal(image, mask):
+    """Whether the valid part of an image contains non-constant, finite data."""
+    values = np.asarray(image)[mask]
+    if values.size == 0 or not np.all(np.isfinite(values)):
+        return False
+    if np.iscomplexobj(values):
+        return np.ptp(values.real) > 0 or np.ptp(values.imag) > 0
+    return np.ptp(values) > 0
+
+
+def _refine_shift_subpixel(
+    reference_image,
+    moving_image,
+    reference_mask,
+    moving_mask,
+    shift,
+    upsample_factor,
+):
+    """Refine a masked integer shift to subpixel precision.
+
+    The masked normalized cross-correlation is used to obtain a robust
+    integer alignment. The moving image and its mask are then shifted by that
+    amount and the remaining fractional shift is estimated with the regular
+    phase cross-correlation on the valid overlap. Invalid pixels are replaced
+    before any interpolation, so arbitrary fill values in the masked-out
+    regions cannot leak into the estimate.
+    """
+    # Imported here to avoid a circular import at module load time.
+    from ._phase_cross_correlation import phase_cross_correlation
+
+    target_shape = reference_image.shape
+    valid_reference = _center_fit(np.asarray(reference_mask, dtype=bool), target_shape)
+    valid_moving = _center_fit(np.asarray(moving_mask, dtype=bool), target_shape)
+
+    float_dtype = _supported_float_type((reference_image.dtype, moving_image.dtype))
+    reference = np.array(reference_image, dtype=float_dtype, copy=True)
+    moving = np.array(
+        _center_fit(moving_image, target_shape), dtype=float_dtype, copy=True
+    )
+
+    # Replace invalid samples before interpolation so that fill values (which
+    # may be arbitrary, including NaN or very large numbers) are ignored.
+    reference[~valid_reference] = 0
+    moving[~valid_moving] = 0
+    moving = ndi.shift(moving, shift, order=3, mode='constant', cval=0)
+    valid_moving = ndi.shift(
+        valid_moving.astype(float), shift, order=1, mode='constant', cval=0
+    ) > 0.5
+    moving[~valid_moving] = 0
+
+    if np.count_nonzero(valid_reference) < 4 or np.count_nonzero(valid_moving) < 4:
+        return shift
+
+    residual_shift, _, _ = phase_cross_correlation(
+        reference,
+        moving,
+        upsample_factor=upsample_factor,
+    )
+    return shift + residual_shift
+
+
 def _masked_phase_cross_correlation(
-    reference_image, moving_image, reference_mask, moving_mask=None, overlap_ratio=0.3
+    reference_image,
+    moving_image,
+    reference_mask,
+    moving_mask=None,
+    overlap_ratio=0.3,
+    upsample_factor=1,
 ):
     """Masked image translation registration by masked normalized
     cross-correlation.
@@ -34,7 +142,8 @@ def _masked_phase_cross_correlation(
     reference_mask : ndarray
         Boolean mask for ``reference_image``. The mask should evaluate
         to ``True`` (or 1) on valid pixels. ``reference_mask`` should
-        have the same shape as ``reference_image``.
+        have the same shape as ``reference_image``. Values in the masked-out
+        region are ignored and may contain arbitrary fill values.
     moving_mask : ndarray or None, optional
         Boolean mask for ``moving_image``. The mask should evaluate to ``True``
         (or 1) on valid pixels. ``moving_mask`` should have the same shape
@@ -46,12 +155,24 @@ def _masked_phase_cross_correlation(
         maximum translation, while a higher `overlap_ratio` leads to greater
         robustness against spurious matches due to small overlap between
         masked images.
+    upsample_factor : int, optional
+        Upsampling factor used to refine the masked integer correlation to
+        subpixel precision with the regular phase cross-correlation. The
+        returned shift is accurate to approximately ``1 / upsample_factor``
+        of a pixel. Default is 1 (integer precision).
 
     Returns
     -------
     shifts : ndarray
         Shift vector (in pixels) required to register ``moving_image``
         with ``reference_image``. Axis ordering is consistent with numpy.
+
+    Raises
+    ------
+    ValueError
+        If the masks contain no valid pixels, if the valid data are constant,
+        or if the images do not overlap enough to estimate the translation
+        reliably.
 
     References
     ----------
@@ -69,12 +190,34 @@ def _masked_phase_cross_correlation(
                 "Input images have different shapes, moving_mask must "
                 "be explicitly set."
             )
-        moving_mask = reference_mask.astype(bool)
+        moving_mask = np.asarray(reference_mask, dtype=bool)
 
     # We need masks to be of the same size as their respective images
     for im, mask in [(reference_image, reference_mask), (moving_image, moving_mask)]:
         if im.shape != mask.shape:
             raise ValueError("Image sizes must match their respective mask sizes.")
+
+    reference_mask = np.asarray(reference_mask, dtype=bool)
+    moving_mask = np.asarray(moving_mask, dtype=bool)
+
+    if not np.any(reference_mask):
+        raise ValueError(
+            "The reference mask has no valid pixels, so the translation "
+            "cannot be reliably estimated."
+        )
+    if not np.any(moving_mask):
+        raise ValueError(
+            "The moving mask has no valid pixels, so the translation "
+            "cannot be reliably estimated."
+        )
+    reference_has_signal = _has_valid_signal(reference_image, reference_mask)
+    moving_has_signal = _has_valid_signal(moving_image, moving_mask)
+    if not (reference_has_signal and moving_has_signal):
+        raise ValueError(
+            "The valid region of the reference or moving image contains no "
+            "finite, non-constant signal. The translation cannot be reliably "
+            "estimated."
+        )
 
     xcorr = cross_correlate_masked(
         moving_image,
@@ -86,6 +229,13 @@ def _masked_phase_cross_correlation(
         overlap_ratio=overlap_ratio,
     )
 
+    if not np.all(np.isfinite(xcorr)) or not np.any(xcorr > 0):
+        raise ValueError(
+            "The masked cross-correlation contains no usable peak. The images "
+            "do not share enough valid content to reliably estimate the "
+            "translation."
+        )
+
     # Generalize to the average of multiple equal maxima
     maxima = np.stack(np.nonzero(xcorr == xcorr.max()), axis=1)
     center = np.mean(maxima, axis=0)
@@ -95,7 +245,35 @@ def _masked_phase_cross_correlation(
     # cross-correlation
     size_mismatch = np.array(moving_image.shape) - np.array(reference_image.shape)
 
-    return -shifts + (size_mismatch / 2)
+    shift = -shifts + (size_mismatch / 2)
+
+    # Reject estimates that are based on too little common valid content.
+    min_valid = min(np.count_nonzero(reference_mask), np.count_nonzero(moving_mask))
+    overlap = _shifted_overlap(
+        reference_mask, moving_mask, shift, reference_image.shape
+    )
+    min_overlap = max(1, overlap_ratio * min_valid)
+    if overlap < min_overlap:
+        raise ValueError(
+            "The reference and moving images share only "
+            f"{overlap} valid pixels at the estimated shift "
+            f"(minimum required: {min_overlap:g}). There is not enough common "
+            "valid content to reliably estimate the translation."
+        )
+
+    if upsample_factor != 1:
+        if upsample_factor < 1:
+            raise ValueError("upsample_factor must be greater than or equal to 1")
+        shift = _refine_shift_subpixel(
+            reference_image,
+            moving_image,
+            reference_mask,
+            moving_mask,
+            shift,
+            upsample_factor,
+        )
+
+    return shift
 
 
 def cross_correlate_masked(
