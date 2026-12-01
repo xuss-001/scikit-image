@@ -23,6 +23,7 @@ python_sources = [
   '_expand_labels.py',
   '_felzenszwalb.py',
   '_join.py',
+  '_smooth_boundaries.py',
   '_quickshift.py',
   '_watershed.py',
   'active_contour_model.py',

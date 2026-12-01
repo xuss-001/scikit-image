@@ -1,6 +1,7 @@
 """Algorithms to partition images into meaningful regions or boundaries."""
 
 from ._expand_labels import expand_labels
+from ._smooth_boundaries import smooth_boundaries, smooth_labels
 from .random_walker_segmentation import random_walker
 from .active_contour_model import active_contour
 from ._felzenszwalb import felzenszwalb
@@ -23,6 +24,8 @@ from ..morphology import flood, flood_fill
 
 __all__ = [
     'expand_labels',
+    'smooth_boundaries',
+    'smooth_labels',
     'random_walker',
     'active_contour',
     'felzenszwalb',
