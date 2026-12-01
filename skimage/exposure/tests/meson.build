@@ -1,6 +1,7 @@
 python_sources = [
   '__init__.py',
   'test_exposure.py',
+  'test_exposure_fusion.py',
   'test_histogram_matching.py'
 ]
 

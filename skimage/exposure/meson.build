@@ -2,6 +2,7 @@ python_sources = [
   '__init__.py',
   '__init__.pyi',
   '_adapthist.py',
+  '_exposure_fusion.py',
   'exposure.py',
   'histogram_matching.py'
 ]

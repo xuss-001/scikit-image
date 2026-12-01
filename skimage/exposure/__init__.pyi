@@ -13,9 +13,11 @@ __all__ = [
     'adjust_log',
     'is_low_contrast',
     'match_histograms',
+    'merge_exposures',
 ]
 
 from ._adapthist import equalize_adapthist
+from ._exposure_fusion import merge_exposures
 from .histogram_matching import match_histograms
 from .exposure import (
     histogram,
